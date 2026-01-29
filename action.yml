@@ -1,0 +1,79 @@
+name: Release Gate Approval
+description: Blocks workflow execution until approval is granted via Release Gate
+author: abdulsaheel
+
+inputs:
+  base_url:
+    description: Release Gate base URL
+    required: true
+  token:
+    description: Release Gate API token
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Create approval request
+      shell: bash
+      run: |
+        set -e
+
+        RESPONSE=$(curl -s -X POST "${{ inputs.base_url }}/approvals" \
+          -H "Content-Type: application/json" \
+          -H "Authorization: Bearer ${{ inputs.token }}" \
+          -d "{
+            \"repo\": \"${{ github.repository }}\",
+            \"commit_hash\": \"${{ github.sha }}\",
+            \"commit_message\": \"${{ github.event.head_commit.message || 'Manual trigger' }}\",
+            \"run_id\": \"${{ github.run_id }}\",
+            \"link\": \"https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}\"
+          }")
+
+        echo "Approval response: $RESPONSE"
+
+        APPROVAL_ID=$(echo "$RESPONSE" | jq -r '.id')
+
+        if [ -z "$APPROVAL_ID" ] || [ "$APPROVAL_ID" = "null" ]; then
+          echo "❌ Failed to create approval"
+          exit 1
+        fi
+
+        echo "APPROVAL_ID=$APPROVAL_ID" >> $GITHUB_ENV
+
+    - name: Wait for approval decision
+      shell: bash
+      run: |
+        set -e
+
+        INTERVAL=10
+        echo "⏳ Waiting for approval: $APPROVAL_ID"
+
+        while true; do
+          RESPONSE=$(curl -s -X GET "${{ inputs.base_url }}/approvals/$APPROVAL_ID" \
+            -H "Authorization: Bearer ${{ inputs.token }}")
+
+          STATUS=$(echo "$RESPONSE" | jq -r '.status')
+          echo "Current status: $STATUS"
+
+          case "$STATUS" in
+            PENDING)
+              sleep $INTERVAL
+              ;;
+            APPROVED)
+              echo "✅ Approval granted"
+              exit 0
+              ;;
+            REJECTED)
+              echo "❌ Approval rejected"
+              exit 1
+              ;;
+            EXPIRED)
+              echo "⏰ Approval expired"
+              exit 1
+              ;;
+            *)
+              echo "❓ Unknown status: $STATUS"
+              exit 1
+              ;;
+          esac
+        done
