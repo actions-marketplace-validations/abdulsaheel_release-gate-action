@@ -6,9 +6,14 @@ inputs:
   base_url:
     description: Release Gate base URL
     required: true
+
   token:
     description: Release Gate API token
     required: true
+
+  link:
+    description: External link associated with the approval (defaults to GitHub Actions run URL)
+    required: false
 
 runs:
   using: composite
@@ -18,6 +23,11 @@ runs:
       run: |
         set -e
 
+        APPROVAL_LINK="${{ inputs.link }}"
+        if [ -z "$APPROVAL_LINK" ]; then
+          APPROVAL_LINK="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        fi
+
         RESPONSE=$(curl -s -X POST "${{ inputs.base_url }}/approvals" \
           -H "Content-Type: application/json" \
           -H "Authorization: Bearer ${{ inputs.token }}" \
@@ -26,7 +36,7 @@ runs:
             \"commit_hash\": \"${{ github.sha }}\",
             \"commit_message\": \"${{ github.event.head_commit.message || 'Manual trigger' }}\",
             \"run_id\": \"${{ github.run_id }}\",
-            \"link\": \"https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}\"
+            \"link\": \"$APPROVAL_LINK\"
           }")
 
         echo "Approval response: $RESPONSE"
@@ -34,7 +44,7 @@ runs:
         APPROVAL_ID=$(echo "$RESPONSE" | jq -r '.id')
 
         if [ -z "$APPROVAL_ID" ] || [ "$APPROVAL_ID" = "null" ]; then
-          echo "❌ Failed to create approval"
+          echo "Failed to create approval"
           exit 1
         fi
 
@@ -46,7 +56,7 @@ runs:
         set -e
 
         INTERVAL=10
-        echo "⏳ Waiting for approval: $APPROVAL_ID"
+        echo "Waiting for approval: $APPROVAL_ID"
 
         while true; do
           RESPONSE=$(curl -s -X GET "${{ inputs.base_url }}/approvals/$APPROVAL_ID" \
@@ -60,19 +70,19 @@ runs:
               sleep $INTERVAL
               ;;
             APPROVED)
-              echo "✅ Approval granted"
+              echo "Approval granted"
               exit 0
               ;;
             REJECTED)
-              echo "❌ Approval rejected"
+              echo "Approval rejected"
               exit 1
               ;;
             EXPIRED)
-              echo "⏰ Approval expired"
+              echo "Approval expired"
               exit 1
               ;;
             *)
-              echo "❓ Unknown status: $STATUS"
+              echo "Unknown status: $STATUS"
               exit 1
               ;;
           esac
