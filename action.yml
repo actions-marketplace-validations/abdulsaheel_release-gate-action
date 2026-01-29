@@ -22,33 +22,43 @@ runs:
       shell: bash
       run: |
         set -e
-
+    
         APPROVAL_LINK="${{ inputs.link }}"
         if [ -z "$APPROVAL_LINK" ]; then
           APPROVAL_LINK="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         fi
-
+    
+        PAYLOAD=$(jq -n \
+          --arg repo "${{ github.repository }}" \
+          --arg commit_hash "${{ github.sha }}" \
+          --arg commit_message "${{ github.event.head_commit.message || 'Manual trigger' }}" \
+          --arg run_id "${{ github.run_id }}" \
+          --arg link "$APPROVAL_LINK" \
+          '{
+            repo: $repo,
+            commit_hash: $commit_hash,
+            commit_message: $commit_message,
+            run_id: $run_id,
+            link: $link
+          }'
+        )
+    
         RESPONSE=$(curl -s -X POST "${{ inputs.base_url }}/approvals" \
           -H "Content-Type: application/json" \
           -H "Authorization: Bearer ${{ inputs.token }}" \
-          -d "{
-            \"repo\": \"${{ github.repository }}\",
-            \"commit_hash\": \"${{ github.sha }}\",
-            \"commit_message\": \"${{ github.event.head_commit.message || 'Manual trigger' }}\",
-            \"run_id\": \"${{ github.run_id }}\",
-            \"link\": \"$APPROVAL_LINK\"
-          }")
-
+          -d "$PAYLOAD")
+    
         echo "Approval response: $RESPONSE"
-
+    
         APPROVAL_ID=$(echo "$RESPONSE" | jq -r '.id')
-
+    
         if [ -z "$APPROVAL_ID" ] || [ "$APPROVAL_ID" = "null" ]; then
           echo "Failed to create approval"
           exit 1
         fi
-
+    
         echo "APPROVAL_ID=$APPROVAL_ID" >> $GITHUB_ENV
+    
 
     - name: Wait for approval decision
       shell: bash
